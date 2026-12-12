@@ -10,6 +10,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { CalendarLinkPanel } from '../components/CalendarLinkPanel'
 import { useAuth, firebaseAuthErrorMessage } from '../context/AuthContext'
 import { useCalendar } from '../context/CalendarContext'
 import { useTheme, type AppTheme } from '../context/ThemeContext'
@@ -403,6 +404,8 @@ export function MyPage() {
             </div>
           )}
         </section>
+
+        <CalendarLinkPanel />
 
         <section className="rounded-2xl border border-[var(--line)] bg-white p-4 shadow-sm">
           <div className="flex items-center gap-2">

@@ -6,7 +6,7 @@ import {
   parseDateKey,
   toDateKey,
   weekdayOfDateKey,
-} from '../types'
+} from '../types.ts'
 
 export type RepeatKind = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'
 

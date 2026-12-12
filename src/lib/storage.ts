@@ -45,6 +45,8 @@ export function saveCalendar(state: CalendarState) {
     touchCalendarLocalAt()
     m.schedulePushCalendar(state)
   })
+  // 캘린더 구독(아이폰 캘린더·위젯)을 켠 계정이면 구독 주소 내용도 갱신
+  void import('./calendarFeed').then((m) => m.scheduleFeedPublish(state))
 }
 
 export function loadCalendarLocalAt(): number {

@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --experimental-strip-types --test src/lib/seoulTime.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/seoulTime.test.ts src/lib/calendarExport.test.ts src/lib/calendarFeedIcs.test.ts src/lib/icsImport.test.ts src/lib/feedHandler.test.ts",
     "preview": "vite preview",
     "electron:dev": "concurrently -k \"vite --port 5173 --strictPort\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "electron:build": "npm run build && electron-builder --win --x64",

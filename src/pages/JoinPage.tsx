@@ -1,4 +1,6 @@
 import {
+  CalendarCheck,
+  CalendarDays,
   CalendarPlus,
   Check,
   Copy,
@@ -18,6 +20,23 @@ import { Toast } from '../components/Toast'
 import { useCalendar } from '../context/CalendarContext'
 import { useToast } from '../hooks/useToast'
 import { RELEASES_URL } from '../lib/appUpdate'
+import {
+  type ExportEvent,
+  buildIcs,
+  googleCalendarTemplateUrl,
+} from '../lib/calendarExport'
+import {
+  addEventToGoogleCalendar,
+  googleCalendarErrorMessage,
+  importGoogleBusyForRoom,
+  isGoogleCalendarAvailable,
+  loadGoogleAddedKey,
+  loadGoogleAutoAdd,
+  preloadGoogleIdentity,
+  saveGoogleAddedKey,
+  saveGoogleAutoAdd,
+} from '../lib/googleCalendar'
+import { downloadIcsFile } from '../lib/icsDownload'
 import { isLikelyMobile } from '../lib/platform'
 import { getPublicWebOrigin } from '../lib/publicUrl'
 import {
@@ -79,6 +98,22 @@ export function JoinPage() {
   const [syncPending, setSyncPending] = useState(false)
   /** 표에서 직접 칠어 저장된 값과 달라진 경우 */
   const slotsDirtyRef = useRef(false)
+  const [googleAvailable] = useState(() => isGoogleCalendarAvailable())
+  const [googleWorking, setGoogleWorking] = useState<'import' | 'add' | null>(
+    null,
+  )
+  const [googleAutoAdd, setGoogleAutoAdd] = useState(() => loadGoogleAutoAdd())
+  /** 이 기기에서 Google 캘린더에 등록해 둔 확정 구간 */
+  const [googleAddedKey, setGoogleAddedKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    // 클릭 직후 팝업이 막히지 않도록 Google 로그인 스크립트를 미리 받아 둔다
+    if (googleAvailable) void preloadGoogleIdentity().catch(() => {})
+  }, [googleAvailable])
+
+  useEffect(() => {
+    setGoogleAddedKey(roomId ? loadGoogleAddedKey(roomId) : null)
+  }, [roomId])
 
   const isGuestJoin =
     searchParams.get('g') === '1' || searchParams.get('guest') === '1'
@@ -489,7 +524,105 @@ export function JoinPage() {
     )
   }, [room, activeRange])
 
-  const handleConfirm = () => {
+  /** 확정 구간 → 외부 캘린더로 내보낼 일정 */
+  const toExportEvent = (
+    target: ShareRoom,
+    slot: SlotKey,
+    durationMin: number,
+  ): ExportEvent | null => {
+    const appointment = slotKeyToAppointment(target, slot, durationMin)
+    if (!appointment) return null
+    const names = target.participants.map((p) => p.name).join(', ')
+    return {
+      uid: `${target.id}-${slot}-${durationMin}@pintime`,
+      title: target.title,
+      date: appointment.date,
+      start: appointment.start,
+      end: appointment.end,
+      description: names
+        ? `PinTime 조율 방에서 확정한 일정\n참여: ${names}`
+        : 'PinTime 조율 방에서 확정한 일정',
+    }
+  }
+
+  const confirmedKey = room?.confirmed
+    ? `${room.confirmed.slot}|${room.confirmed.durationMin}`
+    : null
+
+  const confirmedEvent = useMemo(
+    () =>
+      room?.confirmed
+        ? toExportEvent(room, room.confirmed.slot, room.confirmed.durationMin)
+        : null,
+    [room],
+  )
+
+  const confirmedLabel = useMemo(
+    () =>
+      room?.confirmed
+        ? (slotKeyToAppointment(
+            room,
+            room.confirmed.slot,
+            room.confirmed.durationMin,
+          )?.label ?? null)
+        : null,
+    [room],
+  )
+
+  /** Google 캘린더에 등록하고 이 기기에 기록. 실패하면 오류 문구를 던진다 */
+  const addToGoogle = async (target: ShareRoom, event: ExportEvent, key: string) => {
+    setGoogleWorking('add')
+    try {
+      await addEventToGoogleCalendar(event)
+      saveGoogleAddedKey(target.id, key)
+      setGoogleAddedKey(key)
+    } finally {
+      setGoogleWorking(null)
+    }
+  }
+
+  const handleGoogleImport = async () => {
+    if (!room || googleWorking) return
+    setGoogleWorking('import')
+    try {
+      const result = await importGoogleBusyForRoom(room, schedules, allDay)
+      setMySlots(new Set(result.slots))
+      slotsDirtyRef.current = true
+      showToast(
+        result.slots.length === 0
+          ? '이 기간에는 비어 있는 시간이 없어요 · 표에서 직접 칠해 주세요'
+          : result.busyCount === 0
+            ? 'Google 캘린더에 겹치는 일정이 없어요 · 확인 후 등록해 주세요'
+            : `Google 캘린더 일정 ${result.busyCount}건을 빼고 칠했어요 · 확인 후 등록해 주세요`,
+      )
+    } catch (err) {
+      showToast(googleCalendarErrorMessage(err))
+    } finally {
+      setGoogleWorking(null)
+    }
+  }
+
+  const handleGoogleAdd = async () => {
+    if (!room || !confirmedEvent || !confirmedKey || googleWorking) return
+    if (googleAddedKey === confirmedKey) {
+      showToast('이미 Google 캘린더에 등록한 일정이에요')
+      return
+    }
+    try {
+      await addToGoogle(room, confirmedEvent, confirmedKey)
+      showToast('Google 캘린더에 등록했어요')
+    } catch (err) {
+      showToast(googleCalendarErrorMessage(err))
+    }
+  }
+
+  const handleDownloadIcs = () => {
+    if (!confirmedEvent) return
+    downloadIcsFile(confirmedEvent.title, buildIcs(confirmedEvent))
+    showToast('.ics 파일을 받았어요 · 열면 캘린더에 추가돼요')
+  }
+
+  const handleConfirm = async () => {
     if (!room || !activeRange) {
       showToast('전체 시간표에서 드래그해 확정할 구간을 골라 주세요')
       return
@@ -530,7 +663,27 @@ export function JoinPage() {
         memo: `조율 방 확정${name.trim() ? ` · ${name.trim()}` : ''}`,
         remind: true,
       })
-      showToast(`${appointment.label} · 캘린더에 저장됐어요`)
+
+      const key = `${activeRange.startSlot}|${activeRange.durationMin}`
+      const event = toExportEvent(
+        next,
+        activeRange.startSlot,
+        activeRange.durationMin,
+      )
+      if (googleAvailable && googleAutoAdd && event && googleAddedKey !== key) {
+        try {
+          await addToGoogle(next, event, key)
+          showToast(`${appointment.label} · PinTime과 Google 캘린더에 저장됐어요`)
+        } catch (err) {
+          // PinTime 에는 저장됨. 이 화면에 남겨 아래 버튼으로 다시 시도할 수 있게 한다
+          showToast(
+            `PinTime 캘린더에는 저장됐어요 · ${googleCalendarErrorMessage(err)}`,
+          )
+          return
+        }
+      } else {
+        showToast(`${appointment.label} · 캘린더에 저장됐어요`)
+      }
     } else {
       showToast('이미 확정된 일정이에요 · 캘린더로 이동')
     }
@@ -882,6 +1035,31 @@ export function JoinPage() {
         </div>
       )}
 
+      {googleAvailable && (
+        <section className="flex shrink-0 flex-col gap-2 rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-sky-900">
+              Google 캘린더로 한 번에 칠하기
+            </p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-sky-900/70">
+              내 Google 캘린더에서 바쁜 시간만 확인해, 비어 있는 칸을 되는
+              시간으로 칠해요. 일정 제목·내용은 읽지 않아요.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleGoogleImport}
+            disabled={googleWorking !== null}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-wait disabled:opacity-60"
+          >
+            <CalendarDays size={15} />
+            {googleWorking === 'import'
+              ? '가져오는 중…'
+              : 'Google 캘린더에서 가져오기'}
+          </button>
+        </section>
+      )}
+
       {/* 모바일: 세로 스택 / 데스크톱: 2열 — 남은 화면을 꽉 채움 */}
       <div className="grid min-w-0 flex-1 gap-3 sm:gap-4 xl:h-[calc(100dvh-9.5rem)] xl:min-h-[560px] xl:grid-cols-2 xl:gap-5">
         <section className="flex h-[min(58dvh,620px)] min-w-0 flex-col xl:h-full xl:min-h-0">
@@ -969,7 +1147,11 @@ export function JoinPage() {
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={!activeRange || room.participants.length === 0}
+            disabled={
+              !activeRange ||
+              room.participants.length === 0 ||
+              googleWorking === 'add'
+            }
             className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--tomato)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--tomato-deep)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <CalendarPlus size={16} />
@@ -979,6 +1161,74 @@ export function JoinPage() {
               : '확정 · 저장'}
           </button>
         </div>
+
+        {googleAvailable && (
+          <label className="-mt-1 flex cursor-pointer items-center gap-2 px-1 text-[11px] font-medium text-slate-600">
+            <input
+              type="checkbox"
+              checked={googleAutoAdd}
+              onChange={(e) => {
+                setGoogleAutoAdd(e.target.checked)
+                saveGoogleAutoAdd(e.target.checked)
+              }}
+              className="h-3.5 w-3.5 accent-[var(--tomato)]"
+            />
+            확정할 때 내 Google 캘린더에도 바로 등록
+          </label>
+        )}
+
+        {confirmedEvent && confirmedLabel && (
+          <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3">
+            <p className="text-xs font-bold text-slate-900">
+              확정된 일정을 내 캘린더에 추가
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-slate-500">
+              {room.title} · {confirmedLabel} · PinTime 앱 없이도 추가할 수
+              있어요
+            </p>
+            <div className="mt-2 grid gap-1.5 sm:grid-cols-3">
+              {googleAvailable && (
+                <button
+                  type="button"
+                  onClick={handleGoogleAdd}
+                  disabled={googleWorking !== null}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {googleAddedKey === confirmedKey ? (
+                    <>
+                      <CalendarCheck size={15} />
+                      Google에 등록됨
+                    </>
+                  ) : (
+                    <>
+                      <CalendarPlus size={15} />
+                      {googleWorking === 'add'
+                        ? '등록하는 중…'
+                        : 'Google에 바로 등록'}
+                    </>
+                  )}
+                </button>
+              )}
+              <a
+                href={googleCalendarTemplateUrl(confirmedEvent)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <ExternalLink size={15} />
+                Google 캘린더로 열기
+              </a>
+              <button
+                type="button"
+                onClick={handleDownloadIcs}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <Download size={15} />
+                .ics 파일 (Apple·삼성)
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 다시 등록 / 연동 — 2열 */}
         <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3">

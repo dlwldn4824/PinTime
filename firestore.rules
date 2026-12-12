@@ -8,5 +8,19 @@ service cloud.firestore {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
     }
+
+    // 캘린더 구독 주소(.ics). 문서 ID가 추측 불가능한 토큰이라
+    // 주소를 아는 요청만 한 건씩 읽을 수 있고, 목록 조회는 막는다.
+    match /calendarFeeds/{token} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid;
+    }
   }
 }
