@@ -395,7 +395,8 @@ export function MyPage() {
                 Google로 계속
               </button>
               <p className="text-center text-[10px] leading-relaxed text-[var(--muted)]">
-                브라우저(또는 앱 화면)로 이동한 뒤 이 앱으로 돌아와요.
+                Google 로그인 창이 열려요. 창이 안 뜨면 팝업 차단을 풀어
+                주세요.
               </p>
 
               {authError && (

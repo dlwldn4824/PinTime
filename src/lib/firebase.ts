@@ -24,6 +24,16 @@ export function isFirebaseConfigured(): boolean {
   )
 }
 
+/**
+ * 로그인 처리 주소(authDomain)가 지금 보고 있는 주소와 같은지.
+ * 같으면 리디렉트 로그인이 안전하고, 다르면(예: *.firebaseapp.com)
+ * 아이폰·Safari 등에서 돌아온 뒤 로그인 결과를 못 읽는다.
+ */
+export function isAuthDomainSameOrigin(): boolean {
+  if (typeof window === 'undefined' || !config.authDomain) return false
+  return config.authDomain.trim().toLowerCase() === window.location.host.toLowerCase()
+}
+
 let app: FirebaseApp | null = null
 let auth: Auth | null = null
 let db: Firestore | null = null

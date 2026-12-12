@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signInWithRedirect,
   signOut as firebaseSignOut,
   updateProfile,
@@ -19,7 +20,12 @@ import {
   type ReactNode,
 } from 'react'
 import { bootstrapCloudSync, pushProfile } from '../lib/cloudSync'
-import { getFirebaseAuth, isFirebaseConfigured } from '../lib/firebase'
+import {
+  getFirebaseAuth,
+  isAuthDomainSameOrigin,
+  isFirebaseConfigured,
+} from '../lib/firebase'
+import { isElectronApp } from '../lib/platform'
 import {
   clearAllPinTimeData,
   clearLastAuthUid,
@@ -76,7 +82,12 @@ export function firebaseAuthErrorMessage(err: unknown): string {
     case 'auth/too-many-requests':
       return '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.'
     case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
       return '구글 로그인 창이 닫혔어요.'
+    case 'auth/popup-blocked':
+      return '로그인 창이 차단됐어요. 팝업을 허용한 뒤 다시 눌러 주세요.'
+    case 'auth/network-request-failed':
+      return '네트워크 오류로 로그인하지 못했어요. 다시 시도해 주세요.'
     case 'auth/operation-not-allowed':
       return '이메일 가입 또는 Google 로그인이 아직 켜지지 않았어요.'
     case 'auth/unauthorized-domain':
@@ -211,15 +222,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInGoogle = useCallback(async () => {
     const auth = getFirebaseAuth()
     if (!auth) throw new Error('계정 서버가 연결되지 않았어요')
-    try {
-      sessionStorage.setItem(AUTH_REDIRECT_KEY, '1')
-    } catch {
-      /* ignore */
-    }
-    setGoogleRedirectPending(true)
-    setSyncBanner('Google로 이동 중… 돌아오면 데이터를 불러와요.')
     const provider = new GoogleAuthProvider()
-    await signInWithRedirect(auth, provider)
+    provider.setCustomParameters({ prompt: 'select_account' })
+
+    const startRedirect = async () => {
+      try {
+        sessionStorage.setItem(AUTH_REDIRECT_KEY, '1')
+      } catch {
+        /* ignore */
+      }
+      setGoogleRedirectPending(true)
+      setSyncBanner('Google로 이동 중… 돌아오면 데이터를 불러와요.')
+      await signInWithRedirect(auth, provider)
+    }
+
+    // 리디렉트는 로그인 처리 주소가 이 사이트와 같을 때만 믿을 수 있다.
+    // 다르면(*.firebaseapp.com) 아이폰·Safari·최신 Chrome 이 저장소를 막아
+    // 돌아온 뒤 로그인 결과가 사라지므로 팝업으로 로그인한다.
+    // 데스크톱 앱은 새 창을 열 수 없어 기존 리디렉트를 유지한다.
+    if (isElectronApp() || isAuthDomainSameOrigin()) {
+      await startRedirect()
+      return
+    }
+
+    try {
+      await signInWithPopup(auth, provider)
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : ''
+      // 창을 직접 닫은 경우는 오류로 보지 않는다
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        return
+      }
+      // 팝업을 쓸 수 없는 환경이면 리디렉트로 한 번 더 시도
+      if (code === 'auth/operation-not-supported-in-this-environment') {
+        await startRedirect()
+        return
+      }
+      throw err
+    }
   }, [])
 
   const signInEmail = useCallback(async (email: string, password: string) => {

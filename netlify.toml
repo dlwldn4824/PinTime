@@ -15,6 +15,19 @@
   path = "/join/*"
 
 # Existing files in dist/ (pitch.html, pitch-export/, assets/) are served as-is.
+# Firebase 로그인 처리 페이지를 같은 주소에서 제공 (Safari·아이폰 리디렉트 로그인용).
+[[redirects]]
+  from = "/__/auth/*"
+  to = "https://pin-time-b1540.firebaseapp.com/__/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/__/firebase/init.json"
+  to = "https://pin-time-b1540.firebaseapp.com/__/firebase/init.json"
+  status = 200
+  force = true
+
 # Everything else falls through to the SPA.
 [[redirects]]
   from = "/*"

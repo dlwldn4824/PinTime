@@ -21,6 +21,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
+  // 로그인 처리 페이지와 서버 함수는 캐시하지 않고 그대로 통과
+  if (url.pathname.startsWith('/__/') || url.pathname.startsWith('/api/')) return
 
   event.respondWith(
     caches.match(request).then((cached) => {

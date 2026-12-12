@@ -1,3 +1,13 @@
 {
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "rewrites": [
+    {
+      "source": "/__/auth/:path*",
+      "destination": "https://pin-time-b1540.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/__/firebase/init.json",
+      "destination": "https://pin-time-b1540.firebaseapp.com/__/firebase/init.json"
+    },
+    { "source": "/((?!api/|__/).*)", "destination": "/index.html" }
+  ]
 }
